@@ -215,6 +215,7 @@ class GreenButtonFeed:
 
     def _parse_interval_blocks(self) -> None:
         """Parse all IntervalBlock entries and link to MeterReadings."""
+        orphans = 0
         for entry in self._entries:
             content = entry.content
             if content is None:
@@ -259,15 +260,33 @@ class GreenButtonFeed:
 
             ib = IntervalBlock(start=start, duration=duration, readings=readings)
 
-            # Link to parent MeterReading
-            parent_link = self._parent_map.get(entry.self_link or "")
-            if parent_link and parent_link in self._meter_readings:
-                self._meter_readings[parent_link].interval_blocks.append(ib)
+            # Link to parent MeterReading. ESPI "up" links point at the
+            # IntervalBlock collection (.../MeterReading/<id>/IntervalBlock),
+            # so strip that suffix to get the MeterReading's self link.
+            mr = self._find_parent_meter_reading(entry.self_link or "")
+            if mr is not None:
+                mr.interval_blocks.append(ib)
             else:
-                _LOGGER.warning(
-                    "Orphan IntervalBlock (parent=%s) - skipping",
-                    parent_link,
-                )
+                orphans += 1
+
+        if orphans:
+            _LOGGER.warning(
+                "Skipped %d IntervalBlocks with no matching MeterReading", orphans
+            )
+
+    def _find_parent_meter_reading(self, entry_self_link: str) -> MeterReading | None:
+        """Resolve an IntervalBlock entry to its parent MeterReading."""
+        parent_link = self._parent_map.get(entry_self_link)
+        if not parent_link:
+            return None
+        parent_link = parent_link.rstrip("/")
+        if parent_link in self._meter_readings:
+            return self._meter_readings[parent_link]
+        if parent_link.endswith("/IntervalBlock"):
+            return self._meter_readings.get(
+                parent_link[: -len("/IntervalBlock")]
+            )
+        return None
 
     def _parse_usage_summaries(self) -> None:
         """Parse all UsageSummary / ElectricPowerUsageSummary entries."""

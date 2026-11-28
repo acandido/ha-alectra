@@ -32,27 +32,23 @@ from .model import UOM_WH, IntervalReading, MeterReading, UsagePoint
 _LOGGER = logging.getLogger(__name__)
 
 
-def _stable_id(url: str) -> str:
-    """Extract a short stable identifier from an ESPI resource URL.
+def _short_hash(text: str) -> str:
+    """Short, stable hash of an ESPI resource URL.
 
-    Uses the last path segment (the resource's own identifier) rather than
-    hashing the full URL, so the ID persists across URL structure changes.
+    Statistic IDs already in users' recorders and Energy Dashboards were
+    built with this formula, so it must not change.
     """
-    parts = url.rstrip("/").split("/")
-    for part in reversed(parts):
-        if part:
-            return part.replace("-", "")[:10]
-    return hashlib.sha1(url.encode()).hexdigest()[:10]
+    return hashlib.sha1(text.encode()).hexdigest()[:10]
 
 
 def _stat_id(kind: str, usage_point_id: str, meter_reading_id: str) -> str:
     """Build a stable external statistic_id.
 
-    Format: ``alectra:meter_<up_seg>_<mr_seg>_<kind>``
+    Format: ``alectra:meter_<up_hash>_<mr_hash>_<kind>``
     """
-    up_seg = _stable_id(usage_point_id)
-    mr_seg = _stable_id(meter_reading_id)
-    return f"{DOMAIN}:meter_{up_seg}_{mr_seg}_{kind}"
+    up_hash = _short_hash(usage_point_id)
+    mr_hash = _short_hash(meter_reading_id)
+    return f"{DOMAIN}:meter_{up_hash}_{mr_hash}_{kind}"
 
 
 async def async_insert_statistics(
@@ -100,7 +96,7 @@ def _insert_meter_stats(
 
     _LOGGER.info(
         "MeterReading %s: %d raw readings -> %d unique hourly readings",
-        mr.id,
+        _short_hash(mr.id),
         total_seen,
         len(all_readings),
     )
