@@ -170,15 +170,12 @@ def _insert_meter_stats(
 
     if has_cost and cost_data:
         cost_stat_id = _stat_id("cost", up.id, mr.id)
-        # Currency statistics have no unit converter in HA, so unit_class
-        # is omitted entirely. Newer recorder versions silently drop the
-        # entire batch if unit_class is set to None or to a string that
-        # doesn't map to a registered converter.
         cost_meta: StatisticMetaData = {
             "source": DOMAIN,
             "statistic_id": cost_stat_id,
             "name": f"Alectra {up.title or 'Meter'} Hourly Cost".strip(),
             "unit_of_measurement": "CAD",
+            "unit_class": "monetary",
             "mean_type": StatisticMeanType.NONE,
             "has_mean": False,
             "has_sum": True,
