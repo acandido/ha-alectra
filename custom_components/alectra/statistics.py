@@ -68,7 +68,11 @@ async def async_insert_statistics(
                 continue
             if rt.interval_length != 3600:
                 continue
-            _insert_meter_stats(hass, up, mr)
+            try:
+                _insert_meter_stats(hass, up, mr)
+            except Exception:  # noqa: BLE001
+                # Don't let one meter reading block the others.
+                _LOGGER.exception("Failed to insert statistics for a meter reading")
 
 
 def _insert_meter_stats(
@@ -169,7 +173,8 @@ def _insert_meter_stats(
             "statistic_id": cost_stat_id,
             "name": f"Alectra {up.title or 'Meter'} Hourly Cost".strip(),
             "unit_of_measurement": "CAD",
-            "unit_class": "monetary",
+            # Currency has no recorder unit converter, so no unit_class.
+            "unit_class": None,
             "mean_type": StatisticMeanType.NONE,
             "has_mean": False,
             "has_sum": True,
