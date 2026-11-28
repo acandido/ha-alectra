@@ -24,8 +24,9 @@ from .const import (
     DEFAULT_AUTH_URL,
     DEFAULT_TOKEN_URL,
 )
+from .redact import get_logger
 
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = get_logger(__name__)
 
 
 class AlectraOAuth2Implementation(LocalOAuth2Implementation):

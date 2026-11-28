@@ -7,6 +7,8 @@ from xml.etree.ElementTree import Element
 
 from defusedxml import ElementTree as dET
 
+from ..redact import get_logger
+
 from ..model import (
     BillingLineItem,
     IntervalBlock,
@@ -17,7 +19,7 @@ from ..model import (
     UsageSummary,
 )
 
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = get_logger(__name__)
 
 # XML namespaces used in ESPI Atom feeds
 NS = {

@@ -20,8 +20,9 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import DOMAIN
 from .coordinator import AlectraCoordinator
 from .model import UOM_WH, MeterReading, UsagePoint
+from .redact import get_logger
 
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = get_logger(__name__)
 
 # TOU code to human-readable name
 TOU_NAMES = {

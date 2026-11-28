@@ -25,8 +25,9 @@ from .const import (
     DOMAIN,
 )
 from .coordinator import AlectraCoordinator
+from .redact import get_logger
 
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = get_logger(__name__)
 
 PLATFORMS = [Platform.SENSOR]
 

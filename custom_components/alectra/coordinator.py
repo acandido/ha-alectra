@@ -13,8 +13,9 @@ from .api import AlectraApiClient, AlectraApiError
 from .const import DEFAULT_SCAN_INTERVAL, DOMAIN
 from .model import IntervalReading, UsagePoint
 from .statistics import async_insert_statistics
+from .redact import get_logger
 
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = get_logger(__name__)
 
 
 class AlectraCoordinator(DataUpdateCoordinator[list[UsagePoint]]):

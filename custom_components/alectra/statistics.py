@@ -28,8 +28,9 @@ from homeassistant.core import HomeAssistant
 
 from .const import DOMAIN
 from .model import UOM_WH, IntervalReading, MeterReading, UsagePoint
+from .redact import get_logger
 
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = get_logger(__name__)
 
 
 def _short_hash(text: str) -> str:

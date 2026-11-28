@@ -20,8 +20,9 @@ from .const import (
     DEFAULT_SCOPE,
     DOMAIN,
 )
+from .redact import get_logger
 
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = get_logger(__name__)
 
 
 class AlectraFlowHandler(

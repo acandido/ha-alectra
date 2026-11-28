@@ -11,8 +11,9 @@ from homeassistant.helpers import config_entry_oauth2_flow
 
 from .model import UsagePoint
 from .parsers.espi import parse_xml
+from .redact import get_logger
 
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = get_logger(__name__)
 
 
 def _is_safe_url(url: str, allowed_host: str | None) -> bool:
