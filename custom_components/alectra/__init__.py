@@ -52,7 +52,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlectraConfigEntry) -> b
     subscription_uri = entry.data.get(CONF_SUBSCRIPTION_URI, "")
     api_url = entry.data.get(CONF_API_URL, DEFAULT_API_URL)
 
-    _LOGGER.debug("Subscription URI: %s", subscription_uri)
     _LOGGER.debug("API URL: %s", api_url)
 
     if not subscription_uri:
@@ -86,10 +85,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlectraConfigEntry) -> b
         _handle_webhook,
         allowed_methods=["POST"],
     )
-    _LOGGER.debug(
-        "Alectra Green Button webhook registered at: %s",
-        webhook.async_generate_url(hass, webhook_id),
-    )
+    _LOGGER.debug("Alectra Green Button webhook registered")
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
@@ -116,9 +112,7 @@ async def _handle_webhook(
     try:
         body = await request.text()
         _LOGGER.debug(
-            "Received Green Button notification (webhook_id=%s): %s",
-            webhook_id,
-            body[:500],
+            "Received Green Button notification (%d bytes)", len(body)
         )
     except Exception:
         _LOGGER.exception("Error reading webhook body")

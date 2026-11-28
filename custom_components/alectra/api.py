@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 
@@ -20,9 +21,19 @@ def _is_safe_url(url: str, allowed_host: str | None) -> bool:
         parsed = urlparse(url)
     except ValueError:
         return False
-    if parsed.scheme not in ("http", "https"):
+    if parsed.scheme != "https":
         return False
     return parsed.hostname == allowed_host
+
+
+def _redact_url(url: str) -> str:
+    """Mask customer-identifying IDs in a URL so it is safe to log."""
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return "<invalid url>"
+    path = re.sub(r"/(?=[^/]*\d)[^/]+", "/***", parsed.path)
+    return f"{parsed.scheme}://{parsed.hostname}{path}"
 
 
 class AlectraApiClient:
@@ -62,7 +73,7 @@ class AlectraApiClient:
                 if result is not None:
                     return result
             except AlectraApiError as err:
-                _LOGGER.debug("URL %s failed: %s", url, err)
+                _LOGGER.debug("URL %s failed: %s", _redact_url(url), err)
                 last_error = err
                 continue
 
@@ -89,12 +100,15 @@ class AlectraApiClient:
             for mr_link in mr_links:
                 if not _is_safe_url(mr_link, self._allowed_host):
                     _LOGGER.warning(
-                        "Skipping untrusted MeterReading URL (host mismatch): %s",
-                        mr_link,
+                        "Skipping untrusted MeterReading URL "
+                        "(not HTTPS or host mismatch)"
                     )
                     continue
 
-                _LOGGER.debug("Fetching MeterReading from related link: %s", mr_link)
+                _LOGGER.debug(
+                    "Fetching MeterReading from related link: %s",
+                    _redact_url(mr_link),
+                )
 
                 accept_headers = [
                     "application/xml",
@@ -128,7 +142,9 @@ class AlectraApiClient:
                             break
                     except Exception:
                         _LOGGER.exception(
-                            "Error with Accept: %s for %s", accept, mr_link
+                            "Error with Accept: %s for %s",
+                            accept,
+                            _redact_url(mr_link),
                         )
                         continue
 
@@ -136,7 +152,7 @@ class AlectraApiClient:
                     _LOGGER.warning(
                         "Could not fetch MeterReading from %s "
                         "(status=%s, content-type=%s)",
-                        mr_link,
+                        _redact_url(mr_link),
                         resp.status if resp else "no response",
                         content_type,
                     )
@@ -144,7 +160,6 @@ class AlectraApiClient:
 
                 try:
                     if text.strip():
-                        _LOGGER.debug("MeterReading XML: %s", text[:500])
                         sub_points = parse_xml(text)
                         for sp in sub_points:
                             up.meter_readings.extend(sp.meter_readings)
@@ -154,7 +169,8 @@ class AlectraApiClient:
                             )
                 except Exception:
                     _LOGGER.exception(
-                        "Error parsing MeterReading from %s", mr_link
+                        "Error parsing MeterReading from %s",
+                        _redact_url(mr_link),
                     )
 
     def _build_candidate_urls(self) -> list[str]:
@@ -164,7 +180,16 @@ class AlectraApiClient:
 
         urls = []
 
-        if sub_uri.startswith("http"):
+        if "://" in sub_uri and not _is_safe_url(sub_uri, self._allowed_host):
+            # Never send the bearer token to a non-HTTPS or unexpected host;
+            # fall back to building the URL from the trusted API base.
+            _LOGGER.warning(
+                "Subscription URI is not an HTTPS URL on the expected API host; "
+                "building request URLs from the configured API base instead"
+            )
+            sub_uri = sub_uri.rstrip("/").split("/")[-1]
+
+        if "://" in sub_uri:
             if "/Batch/Subscription/" in sub_uri:
                 urls.append(sub_uri)
                 urls.append(sub_uri.replace("/Batch/Subscription/", "/Subscription/"))
@@ -185,7 +210,9 @@ class AlectraApiClient:
                 f"{api_url}/Subscription/{sub_id}/UsagePoint",
             ])
 
-        _LOGGER.debug("Candidate API URLs: %s", urls)
+        _LOGGER.debug(
+            "Candidate API URLs: %s", [_redact_url(u) for u in urls]
+        )
         return urls
 
     async def _fetch_and_parse(
@@ -196,7 +223,7 @@ class AlectraApiClient:
         Returns None if the response is HTML (wrong endpoint).
         Raises AlectraApiError on real errors.
         """
-        _LOGGER.debug("Trying URL: %s", url)
+        _LOGGER.debug("Trying URL: %s", _redact_url(url))
 
         resp = await self._session.async_request(
             "GET",
@@ -209,54 +236,47 @@ class AlectraApiClient:
         content_type = resp.headers.get("Content-Type", "")
         _LOGGER.debug(
             "Response from %s: status=%s, content-type=%s, length=%d",
-            url, resp.status, content_type, len(text),
+            _redact_url(url), resp.status, content_type, len(text),
         )
 
         if "text/html" in content_type or text.strip().startswith("<!DOCTYPE"):
             _LOGGER.warning(
                 "Got HTML response from %s (probably Blazor SPA catch-all), skipping",
-                url,
+                _redact_url(url),
             )
             return None
 
         if resp.status == 401:
-            raise AlectraApiError(f"Unauthorized (401) from {url}")
+            raise AlectraApiError("Unauthorized (401)")
 
         if resp.status == 403:
-            raise AlectraApiError(f"Forbidden (403) from {url}")
+            raise AlectraApiError("Forbidden (403)")
 
         if resp.status == 404:
-            _LOGGER.warning("Not found (404) from %s", url)
+            _LOGGER.warning("Not found (404) from %s", _redact_url(url))
             return None
 
         if resp.status != 200:
             _LOGGER.error(
                 "Error fetching Green Button data: %s %s", resp.status, text[:500]
             )
-            raise AlectraApiError(
-                f"API returned status {resp.status}: {text[:200]}"
-            )
+            raise AlectraApiError(f"API returned status {resp.status}")
 
         if not text.strip():
-            _LOGGER.warning("Empty response from %s", url)
+            _LOGGER.warning("Empty response from %s", _redact_url(url))
             return []
-
-        _LOGGER.debug("Response preview: %s", text[:500])
 
         try:
             result = parse_xml(text)
             _LOGGER.info(
-                "Parsed %d usage points from %s", len(result), url
+                "Parsed %d usage points from %s", len(result), _redact_url(url)
             )
             return result
         except Exception as err:
             _LOGGER.error(
-                "Failed to parse XML from %s: %s\nFirst 500 chars:\n%s",
-                url, err, text[:500],
+                "Failed to parse XML from %s: %s", _redact_url(url), err
             )
-            raise AlectraApiError(
-                f"Failed to parse API response from {url}: {err}"
-            ) from err
+            raise AlectraApiError("Failed to parse API response") from err
 
     async def async_get_recent_usage(
         self, hours: int = 48

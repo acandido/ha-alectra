@@ -71,20 +71,13 @@ class AlectraOAuth2Implementation(LocalOAuth2Implementation):
             _LOGGER.error(
                 "Token exchange failed: %s %s", resp.status, error_text[:500]
             )
-            raise ConfigEntryAuthFailed(
-                f"Token exchange failed ({resp.status}): {error_text[:200]}"
-            )
+            raise ConfigEntryAuthFailed(f"Token exchange failed ({resp.status})")
 
         token_response = await resp.json()
         _LOGGER.debug(
             "Token exchange successful. Response keys: %s",
             list(token_response.keys()),
         )
-
-        if "resourceURI" in token_response:
-            _LOGGER.debug("resourceURI: %s", token_response["resourceURI"])
-        if "authorizationURI" in token_response:
-            _LOGGER.debug("authorizationURI: %s", token_response["authorizationURI"])
 
         return {
             "access_token": token_response["access_token"],
@@ -115,9 +108,7 @@ class AlectraOAuth2Implementation(LocalOAuth2Implementation):
             _LOGGER.error(
                 "Token refresh failed: %s %s", resp.status, error_text[:500]
             )
-            raise ConfigEntryAuthFailed(
-                f"Token refresh failed ({resp.status}): {error_text[:200]}"
-            )
+            raise ConfigEntryAuthFailed(f"Token refresh failed ({resp.status})")
 
         new_token = await resp.json()
         return {

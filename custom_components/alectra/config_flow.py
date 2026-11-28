@@ -6,8 +6,6 @@ import logging
 import secrets
 from typing import Any
 
-import voluptuous as vol
-
 from homeassistant.config_entries import ConfigFlowResult
 from homeassistant.helpers import config_entry_oauth2_flow
 
@@ -56,25 +54,6 @@ class AlectraFlowHandler(
         )
         return await super().async_step_user(user_input)
 
-    async def async_step_endpoints(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Allow user to configure API endpoints."""
-        if user_input is not None:
-            self.context["api_url"] = user_input.get(CONF_API_URL, DEFAULT_API_URL)
-            self.context["scope"] = user_input.get(CONF_SCOPE, DEFAULT_SCOPE)
-            return await super().async_step_user()
-
-        return self.async_show_form(
-            step_id="endpoints",
-            data_schema=vol.Schema(
-                {
-                    vol.Required(CONF_API_URL, default=DEFAULT_API_URL): str,
-                    vol.Required(CONF_SCOPE, default=DEFAULT_SCOPE): str,
-                }
-            ),
-        )
-
     async def async_oauth_create_entry(
         self, data: dict[str, Any]
     ) -> ConfigFlowResult:
@@ -96,8 +75,8 @@ class AlectraFlowHandler(
 
         data[CONF_SUBSCRIPTION_URI] = subscription_uri
         data[CONF_AUTHORIZATION_URI] = authorization_uri
-        data[CONF_API_URL] = self.context.get("api_url", DEFAULT_API_URL)
-        data[CONF_SCOPE] = self.context.get("scope", DEFAULT_SCOPE)
+        data[CONF_API_URL] = DEFAULT_API_URL
+        data[CONF_SCOPE] = DEFAULT_SCOPE
         data[CONF_WEBHOOK_ID] = secrets.token_hex(16)
 
         await self.async_set_unique_id(subscription_uri or DOMAIN)
