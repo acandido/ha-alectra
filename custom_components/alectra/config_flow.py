@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import secrets
 from typing import Any
 
 import voluptuous as vol
@@ -19,7 +20,6 @@ from .const import (
     CONF_WEBHOOK_ID,
     DEFAULT_API_URL,
     DEFAULT_SCOPE,
-    DEFAULT_WEBHOOK_ID,
     DOMAIN,
 )
 
@@ -98,7 +98,7 @@ class AlectraFlowHandler(
         data[CONF_AUTHORIZATION_URI] = authorization_uri
         data[CONF_API_URL] = self.context.get("api_url", DEFAULT_API_URL)
         data[CONF_SCOPE] = self.context.get("scope", DEFAULT_SCOPE)
-        data[CONF_WEBHOOK_ID] = DEFAULT_WEBHOOK_ID
+        data[CONF_WEBHOOK_ID] = secrets.token_hex(16)
 
         await self.async_set_unique_id(subscription_uri or DOMAIN)
         self._abort_if_unique_id_configured()

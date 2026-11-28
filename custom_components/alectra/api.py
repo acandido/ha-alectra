@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlparse
 
 from homeassistant.helpers import config_entry_oauth2_flow
 
@@ -11,6 +12,17 @@ from .model import UsagePoint
 from .parsers.espi import parse_xml
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _is_safe_url(url: str, allowed_host: str | None) -> bool:
+    """Validate that a URL points to the expected API host."""
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return False
+    if parsed.scheme not in ("http", "https"):
+        return False
+    return parsed.hostname == allowed_host
 
 
 class AlectraApiClient:
@@ -25,6 +37,7 @@ class AlectraApiClient:
         self._session = session
         self._subscription_uri = subscription_uri
         self._api_url = api_url
+        self._allowed_host = urlparse(api_url).hostname
 
     async def async_get_usage_points(
         self,
@@ -40,7 +53,6 @@ class AlectraApiClient:
         if published_max:
             params["published-max"] = published_max.isoformat()
 
-        # Try multiple URL patterns since Savage Data may use non-standard paths
         urls_to_try = self._build_candidate_urls()
 
         last_error: Exception | None = None
@@ -70,16 +82,20 @@ class AlectraApiClient:
 
         for up in usage_points:
             if up.meter_readings:
-                continue  # Already has data
+                continue
 
-            # Check for related MeterReading link
-            related = getattr(up, "_related_links", [])
-            mr_links = [l for l in related if "/MeterReading" in l]
+            mr_links = [l for l in up.related_links if "/MeterReading" in l]
 
             for mr_link in mr_links:
-                _LOGGER.info("Fetching MeterReading from related link: %s", mr_link)
+                if not _is_safe_url(mr_link, self._allowed_host):
+                    _LOGGER.warning(
+                        "Skipping untrusted MeterReading URL (host mismatch): %s",
+                        mr_link,
+                    )
+                    continue
 
-                # Try multiple Accept headers — some servers are picky
+                _LOGGER.debug("Fetching MeterReading from related link: %s", mr_link)
+
                 accept_headers = [
                     "application/xml",
                     "application/atom+xml",
@@ -100,7 +116,7 @@ class AlectraApiClient:
                         text = await resp.text()
                         content_type = resp.headers.get("Content-Type", "")
 
-                        _LOGGER.info(
+                        _LOGGER.debug(
                             "MeterReading response (Accept: %s): "
                             "status=%s, content-type=%s, length=%d",
                             accept, resp.status, content_type, len(text),
@@ -119,23 +135,21 @@ class AlectraApiClient:
                 if resp is None or resp.status != 200 or "text/html" in content_type:
                     _LOGGER.warning(
                         "Could not fetch MeterReading from %s "
-                        "(status=%s, content-type=%s, body=%s)",
+                        "(status=%s, content-type=%s)",
                         mr_link,
                         resp.status if resp else "no response",
                         content_type,
-                        text[:500] if text else "",
                     )
                     continue
 
                 try:
                     if text.strip():
-                        _LOGGER.debug("MeterReading XML: %s", text[:3000])
+                        _LOGGER.debug("MeterReading XML: %s", text[:500])
                         sub_points = parse_xml(text)
-                        # Merge any meter readings found into this usage point
                         for sp in sub_points:
                             up.meter_readings.extend(sp.meter_readings)
                         if not up.meter_readings:
-                            _LOGGER.info(
+                            _LOGGER.debug(
                                 "No meter readings found in sub-feed"
                             )
                 except Exception:
@@ -150,27 +164,20 @@ class AlectraApiClient:
 
         urls = []
 
-        # If subscription URI is a full URL, try batch and direct variants
         if sub_uri.startswith("http"):
-            # The resourceURI from the token might already be a Batch URL
-            # or a plain Subscription URL. Try both forms.
             if "/Batch/Subscription/" in sub_uri:
-                # Already a batch URL — use as-is first, then try without Batch
                 urls.append(sub_uri)
                 urls.append(sub_uri.replace("/Batch/Subscription/", "/Subscription/"))
             elif "/Subscription/" in sub_uri:
-                # Plain subscription URL — try batch first, then direct
                 urls.append(
                     sub_uri.replace("/Subscription/", "/Batch/Subscription/")
                 )
                 urls.append(sub_uri)
             else:
                 urls.append(sub_uri)
-            # UsagePoint under subscription
             plain_sub = sub_uri.replace("/Batch/Subscription/", "/Subscription/")
             urls.append(f"{plain_sub}/UsagePoint")
         else:
-            # subscription URI is just an ID, build full URLs
             sub_id = sub_uri.rstrip("/").split("/")[-1] if "/" in sub_uri else sub_uri
             urls.extend([
                 f"{api_url}/Batch/Subscription/{sub_id}",
@@ -178,7 +185,7 @@ class AlectraApiClient:
                 f"{api_url}/Subscription/{sub_id}/UsagePoint",
             ])
 
-        _LOGGER.info("Candidate API URLs: %s", urls)
+        _LOGGER.debug("Candidate API URLs: %s", urls)
         return urls
 
     async def _fetch_and_parse(
@@ -189,7 +196,7 @@ class AlectraApiClient:
         Returns None if the response is HTML (wrong endpoint).
         Raises AlectraApiError on real errors.
         """
-        _LOGGER.info("Trying URL: %s", url)
+        _LOGGER.debug("Trying URL: %s", url)
 
         resp = await self._session.async_request(
             "GET",
@@ -200,12 +207,11 @@ class AlectraApiClient:
 
         text = await resp.text()
         content_type = resp.headers.get("Content-Type", "")
-        _LOGGER.info(
+        _LOGGER.debug(
             "Response from %s: status=%s, content-type=%s, length=%d",
             url, resp.status, content_type, len(text),
         )
 
-        # If we got HTML back, this isn't the right endpoint
         if "text/html" in content_type or text.strip().startswith("<!DOCTYPE"):
             _LOGGER.warning(
                 "Got HTML response from %s (probably Blazor SPA catch-all), skipping",
@@ -235,18 +241,18 @@ class AlectraApiClient:
             _LOGGER.warning("Empty response from %s", url)
             return []
 
-        _LOGGER.info("Response first 3000 chars: %s", text[:3000])
+        _LOGGER.debug("Response preview: %s", text[:500])
 
         try:
             result = parse_xml(text)
             _LOGGER.info(
-                "Successfully parsed %d usage points from %s", len(result), url
+                "Parsed %d usage points from %s", len(result), url
             )
             return result
         except Exception as err:
             _LOGGER.error(
-                "Failed to parse XML from %s: %s\nFirst 1000 chars:\n%s",
-                url, err, text[:1000],
+                "Failed to parse XML from %s: %s\nFirst 500 chars:\n%s",
+                url, err, text[:500],
             )
             raise AlectraApiError(
                 f"Failed to parse API response from {url}: {err}"

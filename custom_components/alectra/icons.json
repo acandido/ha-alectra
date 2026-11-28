@@ -1,0 +1,14 @@
+{
+  "entity": {
+    "sensor": {
+      "interval_energy": { "default": "mdi:lightning-bolt" },
+      "power": { "default": "mdi:flash" },
+      "interval_cost": { "default": "mdi:currency-usd" },
+      "billing_energy": { "default": "mdi:meter-electric" },
+      "billing_cost": { "default": "mdi:currency-usd" },
+      "current_energy": { "default": "mdi:lightning-bolt" },
+      "line_item": { "default": "mdi:receipt-text" },
+      "status": { "default": "mdi:information-outline" }
+    }
+  }
+}

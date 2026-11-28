@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import secrets
+import time
 
 from aiohttp import web
 
@@ -17,6 +19,7 @@ from .auth import AlectraOAuth2Implementation
 from .const import (
     CONF_API_URL,
     CONF_SUBSCRIPTION_URI,
+    CONF_WEBHOOK_ID,
     DEFAULT_API_URL,
     DEFAULT_WEBHOOK_ID,
     DOMAIN,
@@ -27,12 +30,14 @@ _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS = [Platform.SENSOR]
 
+type AlectraConfigEntry = ConfigEntry[AlectraCoordinator]
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+_WEBHOOK_COOLDOWN = 300  # Minimum seconds between webhook-triggered refreshes
+_last_webhook_refresh: float = 0
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: AlectraConfigEntry) -> bool:
     """Set up Alectra Green Button from a config entry."""
-    hass.data.setdefault(DOMAIN, {})
-
-    # Ensure OAuth2 implementation is registered (needed on restart)
     config_entry_oauth2_flow.async_register_implementation(
         hass,
         DOMAIN,
@@ -47,9 +52,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     subscription_uri = entry.data.get(CONF_SUBSCRIPTION_URI, "")
     api_url = entry.data.get(CONF_API_URL, DEFAULT_API_URL)
 
-    _LOGGER.info("Subscription URI: %s", subscription_uri)
-    _LOGGER.info("API URL: %s", api_url)
-    _LOGGER.info("Token data keys: %s", list(entry.data.get("token", {}).keys()))
+    _LOGGER.debug("Subscription URI: %s", subscription_uri)
+    _LOGGER.debug("API URL: %s", api_url)
 
     if not subscription_uri:
         _LOGGER.error(
@@ -58,25 +62,33 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
         return False
 
+    # Migrate predictable webhook ID to a random one
+    webhook_id = entry.data.get(CONF_WEBHOOK_ID)
+    if not webhook_id or webhook_id == DEFAULT_WEBHOOK_ID:
+        webhook_id = secrets.token_hex(16)
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_WEBHOOK_ID: webhook_id}
+        )
+        _LOGGER.info("Migrated webhook ID to random value")
+
     client = AlectraApiClient(session, subscription_uri, api_url)
-    coordinator = AlectraCoordinator(hass, client)
+    coordinator = AlectraCoordinator(hass, client, entry)
 
     await coordinator.async_config_entry_first_refresh()
 
-    hass.data[DOMAIN][entry.entry_id] = coordinator
+    entry.runtime_data = coordinator
 
-    # Register webhook for Green Button push notifications
     webhook.async_register(
         hass,
         DOMAIN,
         "Alectra Green Button",
-        DEFAULT_WEBHOOK_ID,
+        webhook_id,
         _handle_webhook,
         allowed_methods=["POST"],
     )
-    _LOGGER.info(
+    _LOGGER.debug(
         "Alectra Green Button webhook registered at: %s",
-        webhook.async_generate_url(hass, DEFAULT_WEBHOOK_ID),
+        webhook.async_generate_url(hass, webhook_id),
     )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -84,40 +96,43 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return True
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: AlectraConfigEntry) -> bool:
     """Unload an Alectra Green Button config entry."""
-    webhook.async_unregister(hass, DEFAULT_WEBHOOK_ID)
-    if unload_ok := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
-        hass.data[DOMAIN].pop(entry.entry_id)
-    return unload_ok
+    webhook_id = entry.data.get(CONF_WEBHOOK_ID, DEFAULT_WEBHOOK_ID)
+    webhook.async_unregister(hass, webhook_id)
+    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
 
 async def _handle_webhook(
     hass: HomeAssistant, webhook_id: str, request: web.Request
 ) -> web.Response:
-    """Handle incoming Green Button push notification.
+    """Handle incoming Green Button push notification."""
+    global _last_webhook_refresh  # noqa: PLW0603
+    now = time.monotonic()
+    if now - _last_webhook_refresh < _WEBHOOK_COOLDOWN:
+        _LOGGER.debug("Webhook cooldown active, ignoring notification")
+        return web.Response(status=429, text="Too soon")
 
-    When Alectra has new data available, it POSTs a notification to this
-    endpoint containing a resource URI. We trigger an immediate data refresh.
-    """
     try:
         body = await request.text()
-        _LOGGER.info(
+        _LOGGER.debug(
             "Received Green Button notification (webhook_id=%s): %s",
             webhook_id,
-            body[:1000],
+            body[:500],
         )
     except Exception:
         _LOGGER.exception("Error reading webhook body")
         return web.Response(status=400)
 
-    # If we have coordinators, trigger a refresh
-    for entry_id, coordinator in hass.data.get(DOMAIN, {}).items():
+    _last_webhook_refresh = now
+
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        coordinator = getattr(entry, "runtime_data", None)
         if isinstance(coordinator, AlectraCoordinator):
-            _LOGGER.info(
+            _LOGGER.debug(
                 "Green Button notification received, triggering data refresh "
                 "for entry %s",
-                entry_id,
+                entry.entry_id,
             )
             await coordinator.async_request_refresh()
 

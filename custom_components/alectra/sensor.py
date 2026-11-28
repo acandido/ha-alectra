@@ -12,7 +12,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -38,7 +38,7 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up Alectra sensors from a config entry."""
-    coordinator: AlectraCoordinator = hass.data[DOMAIN][entry.entry_id]
+    coordinator: AlectraCoordinator = entry.runtime_data
 
     entities: list[SensorEntity] = []
     if coordinator.data:
@@ -54,7 +54,6 @@ async def async_setup_entry(
 
             # Sensors from MeterReading/IntervalBlock data (detailed intervals)
             for meter_reading in usage_point.meter_readings:
-                # Only create sensors for meter readings that have data
                 total_readings = sum(
                     len(b.readings) for b in meter_reading.interval_blocks
                 )
@@ -80,19 +79,16 @@ async def async_setup_entry(
                     interval_len,
                 )
 
-                # Latest interval energy (kWh) — for HA Energy Dashboard
                 entities.append(
                     AlectraIntervalEnergySensor(
                         coordinator, entry, usage_point, meter_reading, label
                     )
                 )
-                # Average power (W) from latest interval
                 entities.append(
                     AlectraPowerSensor(
                         coordinator, entry, usage_point, meter_reading, label
                     )
                 )
-                # Latest interval cost
                 if _has_cost_data(meter_reading):
                     entities.append(
                         AlectraIntervalCostSensor(
@@ -172,25 +168,61 @@ def _slugify(text: str) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Shared lookup mixins
+# ---------------------------------------------------------------------------
+
+
+class _MeterReadingMixin:
+    """Mixin for sensors that look up their MeterReading from coordinator data."""
+
+    _usage_point_id: str
+    _meter_reading_id: str
+    coordinator: AlectraCoordinator
+
+    def _find_meter_reading(self) -> MeterReading | None:
+        if not self.coordinator.data:
+            return None
+        for up in self.coordinator.data:
+            if up.id == self._usage_point_id:
+                for mr in up.meter_readings:
+                    if mr.id == self._meter_reading_id:
+                        return mr
+        return None
+
+
+class _UsagePointMixin:
+    """Mixin for sensors that look up their UsagePoint from coordinator data."""
+
+    _usage_point_id: str
+    coordinator: AlectraCoordinator
+
+    def _find_usage_point(self) -> UsagePoint | None:
+        if not self.coordinator.data:
+            return None
+        for up in self.coordinator.data:
+            if up.id == self._usage_point_id:
+                return up
+        return None
+
+
+# ---------------------------------------------------------------------------
 # Interval-based sensors (from MeterReading / IntervalBlock data)
 # ---------------------------------------------------------------------------
 
 
 class AlectraIntervalEnergySensor(
-    CoordinatorEntity[AlectraCoordinator], SensorEntity
+    _MeterReadingMixin, CoordinatorEntity[AlectraCoordinator], SensorEntity
 ):
-    """Energy sensor from the latest interval reading.
+    """Uses TOTAL state class so HA's Energy Dashboard can track it.
 
-    Reports the energy consumed in the most recent interval (e.g., 1 hour).
-    Uses TOTAL state class so HA's Energy Dashboard can track it properly.
-    The value is the single interval's kWh, not a cumulative sum.
+    Reports single-interval kWh, not a cumulative sum.
     """
 
     _attr_device_class = SensorDeviceClass.ENERGY
     _attr_state_class = SensorStateClass.TOTAL
     _attr_native_unit_of_measurement = "kWh"
     _attr_has_entity_name = True
-    _attr_icon = "mdi:lightning-bolt"
+    _attr_translation_key = "interval_energy"
 
     def __init__(
         self,
@@ -219,7 +251,6 @@ class AlectraIntervalEnergySensor(
         if not mr or not mr.reading_type:
             return None
         rt = mr.reading_type
-        # value × 10^pot gives Wh, divide by 1000 for kWh
         energy_wh = reading.value * rt.multiplier
         if rt.uom == UOM_WH:
             return round(energy_wh / 1000.0, 3)
@@ -240,32 +271,23 @@ class AlectraIntervalEnergySensor(
         if reading.tou is not None:
             attrs["time_of_use"] = TOU_NAMES.get(reading.tou, f"TOU {reading.tou}")
             attrs["tou_code"] = reading.tou
-        # Include total readings count for context
         mr = self._find_meter_reading()
         if mr:
             total = sum(len(b.readings) for b in mr.interval_blocks)
             attrs["total_readings_available"] = total
         return attrs
 
-    def _find_meter_reading(self) -> MeterReading | None:
-        if not self.coordinator.data:
-            return None
-        for up in self.coordinator.data:
-            if up.id == self._usage_point_id:
-                for mr in up.meter_readings:
-                    if mr.id == self._meter_reading_id:
-                        return mr
-        return None
 
-
-class AlectraPowerSensor(CoordinatorEntity[AlectraCoordinator], SensorEntity):
-    """Sensor showing average power (W) for the most recent interval."""
+class AlectraPowerSensor(
+    _MeterReadingMixin, CoordinatorEntity[AlectraCoordinator], SensorEntity
+):
+    """Average power (W) for the most recent interval."""
 
     _attr_device_class = SensorDeviceClass.POWER
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_native_unit_of_measurement = "W"
     _attr_has_entity_name = True
-    _attr_icon = "mdi:flash"
+    _attr_translation_key = "power"
 
     def __init__(
         self,
@@ -314,19 +336,9 @@ class AlectraPowerSensor(CoordinatorEntity[AlectraCoordinator], SensorEntity):
             attrs["time_of_use"] = TOU_NAMES.get(reading.tou, f"TOU {reading.tou}")
         return attrs
 
-    def _find_meter_reading(self) -> MeterReading | None:
-        if not self.coordinator.data:
-            return None
-        for up in self.coordinator.data:
-            if up.id == self._usage_point_id:
-                for mr in up.meter_readings:
-                    if mr.id == self._meter_reading_id:
-                        return mr
-        return None
-
 
 class AlectraIntervalCostSensor(
-    CoordinatorEntity[AlectraCoordinator], SensorEntity
+    _MeterReadingMixin, CoordinatorEntity[AlectraCoordinator], SensorEntity
 ):
     """Cost from the latest interval reading."""
 
@@ -334,7 +346,7 @@ class AlectraIntervalCostSensor(
     _attr_state_class = SensorStateClass.TOTAL
     _attr_native_unit_of_measurement = "CAD"
     _attr_has_entity_name = True
-    _attr_icon = "mdi:currency-usd"
+    _attr_translation_key = "interval_cost"
 
     def __init__(
         self,
@@ -355,12 +367,9 @@ class AlectraIntervalCostSensor(
 
     @property
     def native_value(self) -> float | None:
-        """Return the latest interval's cost in dollars.
-
-        Alectra publishes a per-kWh RATE in the ESPI `cost` field
+        """Alectra publishes a per-kWh RATE in the ESPI `cost` field
         (e.g., 9800 = $0.098/kWh off-peak), not the total interval cost,
-        so we multiply by the interval's kWh to get the actual dollar
-        amount spent in that interval.
+        so we multiply by the interval's kWh to get the actual cost.
         """
         reading = self.coordinator.get_latest_reading(self._key)
         if not reading or reading.cost is None:
@@ -394,16 +403,6 @@ class AlectraIntervalCostSensor(
             attrs["time_of_use"] = TOU_NAMES.get(reading.tou, f"TOU {reading.tou}")
         return attrs
 
-    def _find_meter_reading(self) -> MeterReading | None:
-        if not self.coordinator.data:
-            return None
-        for up in self.coordinator.data:
-            if up.id == self._usage_point_id:
-                for mr in up.meter_readings:
-                    if mr.id == self._meter_reading_id:
-                        return mr
-        return None
-
 
 # ---------------------------------------------------------------------------
 # Billing summary sensors (from UsageSummary data)
@@ -411,15 +410,15 @@ class AlectraIntervalCostSensor(
 
 
 class AlectraBillingConsumptionSensor(
-    CoordinatorEntity[AlectraCoordinator], SensorEntity
+    _UsagePointMixin, CoordinatorEntity[AlectraCoordinator], SensorEntity
 ):
-    """Sensor for billing period energy consumption from UsageSummary."""
+    """Billing period energy consumption from UsageSummary."""
 
     _attr_device_class = SensorDeviceClass.ENERGY
     _attr_state_class = SensorStateClass.TOTAL
     _attr_native_unit_of_measurement = "kWh"
     _attr_has_entity_name = True
-    _attr_icon = "mdi:meter-electric"
+    _attr_translation_key = "billing_energy"
 
     def __init__(
         self,
@@ -463,25 +462,17 @@ class AlectraBillingConsumptionSensor(
         attrs["total_summaries"] = len(up.usage_summaries)
         return attrs
 
-    def _find_usage_point(self) -> UsagePoint | None:
-        if not self.coordinator.data:
-            return None
-        for up in self.coordinator.data:
-            if up.id == self._usage_point_id:
-                return up
-        return None
-
 
 class AlectraBillingCostSensor(
-    CoordinatorEntity[AlectraCoordinator], SensorEntity
+    _UsagePointMixin, CoordinatorEntity[AlectraCoordinator], SensorEntity
 ):
-    """Sensor for billing period total cost from UsageSummary."""
+    """Billing period total cost from UsageSummary."""
 
     _attr_device_class = SensorDeviceClass.MONETARY
     _attr_state_class = SensorStateClass.TOTAL
     _attr_native_unit_of_measurement = "CAD"
     _attr_has_entity_name = True
-    _attr_icon = "mdi:currency-usd"
+    _attr_translation_key = "billing_cost"
 
     def __init__(
         self,
@@ -529,25 +520,17 @@ class AlectraBillingCostSensor(
             )
         return attrs
 
-    def _find_usage_point(self) -> UsagePoint | None:
-        if not self.coordinator.data:
-            return None
-        for up in self.coordinator.data:
-            if up.id == self._usage_point_id:
-                return up
-        return None
-
 
 class AlectraCurrentConsumptionSensor(
-    CoordinatorEntity[AlectraCoordinator], SensorEntity
+    _UsagePointMixin, CoordinatorEntity[AlectraCoordinator], SensorEntity
 ):
-    """Sensor for current billing period consumption (updated mid-cycle)."""
+    """Current billing period consumption (updated mid-cycle)."""
 
     _attr_device_class = SensorDeviceClass.ENERGY
     _attr_state_class = SensorStateClass.TOTAL
     _attr_native_unit_of_measurement = "kWh"
     _attr_has_entity_name = True
-    _attr_icon = "mdi:lightning-bolt"
+    _attr_translation_key = "current_energy"
 
     def __init__(
         self,
@@ -571,25 +554,17 @@ class AlectraCurrentConsumptionSensor(
         summary = up.usage_summaries[0]
         return summary.current_consumption_kwh
 
-    def _find_usage_point(self) -> UsagePoint | None:
-        if not self.coordinator.data:
-            return None
-        for up in self.coordinator.data:
-            if up.id == self._usage_point_id:
-                return up
-        return None
-
 
 class AlectraBillingLineItemSensor(
-    CoordinatorEntity[AlectraCoordinator], SensorEntity
+    _UsagePointMixin, CoordinatorEntity[AlectraCoordinator], SensorEntity
 ):
-    """Sensor for an individual billing line item (e.g., Delivery Charge)."""
+    """Individual billing line item (e.g., Delivery Charge)."""
 
     _attr_device_class = SensorDeviceClass.MONETARY
     _attr_state_class = SensorStateClass.TOTAL
     _attr_native_unit_of_measurement = "CAD"
     _attr_has_entity_name = True
-    _attr_icon = "mdi:receipt-text"
+    _attr_translation_key = "line_item"
 
     def __init__(
         self,
@@ -619,14 +594,6 @@ class AlectraBillingLineItemSensor(
                 return item.amount_dollars
         return None
 
-    def _find_usage_point(self) -> UsagePoint | None:
-        if not self.coordinator.data:
-            return None
-        for up in self.coordinator.data:
-            if up.id == self._usage_point_id:
-                return up
-        return None
-
 
 # ---------------------------------------------------------------------------
 # Status sensor
@@ -637,7 +604,7 @@ class AlectraStatusSensor(CoordinatorEntity[AlectraCoordinator], SensorEntity):
     """Status sensor for the usage point / integration."""
 
     _attr_has_entity_name = True
-    _attr_icon = "mdi:information-outline"
+    _attr_translation_key = "status"
 
     def __init__(
         self,

@@ -182,7 +182,7 @@ class GreenButtonFeed:
             self._usage_points[up.id] = up
 
             # Store related links for later use (fetching sub-resources)
-            up._related_links = entry.related_links
+            up.related_links = entry.related_links
 
             _LOGGER.debug(
                 "Parsed UsagePoint: %s (%s), related links: %s",
@@ -263,8 +263,11 @@ class GreenButtonFeed:
             parent_link = self._parent_map.get(entry.self_link or "")
             if parent_link and parent_link in self._meter_readings:
                 self._meter_readings[parent_link].interval_blocks.append(ib)
-            elif self._meter_readings:
-                next(iter(self._meter_readings.values())).interval_blocks.append(ib)
+            else:
+                _LOGGER.warning(
+                    "Orphan IntervalBlock (parent=%s) - skipping",
+                    parent_link,
+                )
 
     def _parse_usage_summaries(self) -> None:
         """Parse all UsageSummary / ElectricPowerUsageSummary entries."""

@@ -24,9 +24,8 @@ DEFAULT_SCOPE = "FB=1_3_4_5_6_7_8_9_12_15_16_17_27_28_36_37_40"
 # Polling interval in seconds (1 hour) — fallback if push notifications aren't working
 DEFAULT_SCAN_INTERVAL = 3600
 
-# Stable webhook ID for Green Button push notifications.
-# Using a fixed ID so the notification URI is known before CMD registration.
-# Format: https://<your-ha>/api/webhook/alectra_greenbutton
+# Legacy webhook ID — used to detect old installations that need migration
+# to a randomly generated webhook ID. New installations get a random ID.
 DEFAULT_WEBHOOK_ID = "alectra_greenbutton"
 
 CONF_AUTHORIZE_URL = "authorize_url"

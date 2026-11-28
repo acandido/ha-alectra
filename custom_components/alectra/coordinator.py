@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import timedelta
 import logging
 
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
@@ -23,12 +24,14 @@ class AlectraCoordinator(DataUpdateCoordinator[list[UsagePoint]]):
         self,
         hass: HomeAssistant,
         client: AlectraApiClient,
+        config_entry: ConfigEntry,
     ) -> None:
         super().__init__(
             hass,
             _LOGGER,
             name=DOMAIN,
             update_interval=timedelta(seconds=DEFAULT_SCAN_INTERVAL),
+            config_entry=config_entry,
         )
         self.client = client
         self._latest_readings: dict[str, IntervalReading] = {}

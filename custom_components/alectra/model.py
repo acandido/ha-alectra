@@ -194,6 +194,7 @@ class UsagePoint:
     service_kind: int | None = None
     meter_readings: list[MeterReading] = field(default_factory=list)
     usage_summaries: list[UsageSummary] = field(default_factory=list)
+    related_links: list[str] = field(default_factory=list)
 
     @property
     def service_name(self) -> str:
