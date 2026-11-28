@@ -7,6 +7,11 @@ from dataclasses import dataclass, field
 
 # ESPI Unit of Measure codes
 UOM_WH = 72
+
+# Alectra publishes IntervalReading.cost as the TOTAL cost of the interval
+# in thousandths of a dollar (e.g. 120 = $0.120 for 1.34 kWh off-peak),
+# matching the power-of-ten -3 it uses for UsageSummary bill amounts.
+INTERVAL_COST_SCALE = 0.001
 UOM_KWH = 999  # Not standard; we normalize Wh -> kWh
 UOM_CUBIC_METERS = 119
 UOM_CURRENCY = 80

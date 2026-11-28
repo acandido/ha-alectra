@@ -27,7 +27,7 @@ from homeassistant.components.recorder.statistics import (
 from homeassistant.core import HomeAssistant
 
 from .const import DOMAIN
-from .model import UOM_WH, IntervalReading, MeterReading, UsagePoint
+from .model import INTERVAL_COST_SCALE, UOM_WH, IntervalReading, MeterReading, UsagePoint
 from .redact import get_logger
 
 _LOGGER = get_logger(__name__)
@@ -144,10 +144,7 @@ def _insert_meter_stats(
 
         if reading.cost is not None:
             has_cost = True
-            # Alectra publishes a per-kWh RATE in the ESPI cost field
-            # (e.g., 9800 = $0.098/kWh off-peak), not the total interval cost.
-            rate_per_kwh = reading.cost / 100000.0
-            cost_dollars = rate_per_kwh * kwh
+            cost_dollars = reading.cost * INTERVAL_COST_SCALE
             cost_running_sum += cost_dollars
             cost_data.append(
                 StatisticData(

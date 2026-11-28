@@ -19,7 +19,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import AlectraCoordinator
-from .model import UOM_WH, MeterReading, UsagePoint
+from .model import INTERVAL_COST_SCALE, UOM_WH, MeterReading, UsagePoint
 from .redact import get_logger
 
 _LOGGER = get_logger(__name__)
@@ -368,24 +368,19 @@ class AlectraIntervalCostSensor(
 
     @property
     def native_value(self) -> float | None:
-        """Alectra publishes a per-kWh RATE in the ESPI `cost` field
-        (e.g., 9800 = $0.098/kWh off-peak), not the total interval cost,
-        so we multiply by the interval's kWh to get the actual cost.
-        """
+        """Cost of the most recent interval in dollars."""
         reading = self.coordinator.get_latest_reading(self._key)
         if not reading or reading.cost is None:
             return None
+        return round(reading.cost * INTERVAL_COST_SCALE, 4)
+
+    def _interval_kwh(self, reading) -> float | None:
         mr = self._find_meter_reading()
         if not mr or not mr.reading_type:
             return None
         rt = mr.reading_type
         energy_raw = reading.value * rt.multiplier
-        if rt.uom == UOM_WH:
-            kwh = energy_raw / 1000.0
-        else:
-            kwh = energy_raw
-        rate_per_kwh = reading.cost / 100000.0
-        return round(rate_per_kwh * kwh, 4)
+        return energy_raw / 1000.0 if rt.uom == UOM_WH else energy_raw
 
     @property
     def extra_state_attributes(self) -> dict | None:
@@ -399,7 +394,11 @@ class AlectraIntervalCostSensor(
             "raw_cost": reading.cost,
         }
         if reading.cost is not None:
-            attrs["rate_per_kwh"] = round(reading.cost / 100000.0, 5)
+            kwh = self._interval_kwh(reading)
+            if kwh:
+                attrs["rate_per_kwh"] = round(
+                    reading.cost * INTERVAL_COST_SCALE / kwh, 5
+                )
         if reading.tou is not None:
             attrs["time_of_use"] = TOU_NAMES.get(reading.tou, f"TOU {reading.tou}")
         return attrs
