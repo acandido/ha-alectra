@@ -367,6 +367,8 @@ class GreenButtonFeed:
                         item_kind=item_kind,
                     ))
 
+            _repair_amount_due(line_items, cost_value, cost_pot)
+
             quality = _int_text(us_elem, "espi:qualityOfReading")
             status_ts = _int_text(us_elem, "espi:statusTimeStamp")
 
@@ -458,6 +460,37 @@ class EspiEntry:
     def content(self) -> Element | None:
         """The content element of this entry."""
         return self._entry.find("atom:content", NS)
+
+
+def _repair_amount_due(
+    line_items: list[BillingLineItem], bill_value: int | None, bill_pot: int
+) -> None:
+    """Undo Alectra's dropped trailing zeros in the Amount Due line item.
+
+    Line item amounts are in cents, but Alectra's feed drops trailing
+    zeros from the cents (e.g. $176.50 arrives as 1765, read as $17.65).
+    billLastPeriod is encoded correctly, and Amount Due normally equals
+    it, so restore it when the amount is exactly 1/10 or 1/100 of it.
+    """
+    if bill_value is None:
+        return
+    bill_cents = bill_value * (10.0 ** (bill_pot + 2))
+    if bill_cents != int(bill_cents):
+        return
+    bill_cents = int(bill_cents)
+    for item in line_items:
+        if item.note != "Amount Due" or item.amount is None:
+            continue
+        if item.amount != bill_cents and bill_cents in (
+            item.amount * 10,
+            item.amount * 100,
+        ):
+            _LOGGER.debug(
+                "Corrected Amount Due %d -> %d to match billLastPeriod",
+                item.amount,
+                bill_cents,
+            )
+            item.amount = bill_cents
 
 
 def _int_text(parent: Element, path: str) -> int | None:
